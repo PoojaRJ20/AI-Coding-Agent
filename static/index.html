@@ -33,7 +33,11 @@
   button:focus-visible { outline:3px solid #1f6feb; outline-offset:3px; }
   button.main { background:var(--bot); }
   details { margin-top:18px; text-align:center; }
-  input[type=text] { font:inherit; padding:8px; width:100%; max-width:340px; border:2px solid var(--ink); border-radius:10px; }
+  #account { display:flex; flex-direction:column; align-items:center; gap:10px; }
+  #who { text-align:right; font-size:14px; }
+  #settings { text-align:right; font-size:14px; }
+  #settings input { margin-top:8px; }
+  input[type=password], input[type=text] { font:inherit; padding:8px; width:100%; max-width:340px; border:2px solid var(--ink); border-radius:10px; }
   pre { background:#fff; border:2px solid #b8c9d8; border-radius:12px; padding:12px; overflow-x:auto; font-size:13px; }
   pre span { display:block; min-height:1.55em; }
   .add { background:var(--fix); }
@@ -43,6 +47,14 @@
 </head>
 <body>
 <main>
+  <p id="who" hidden><span id="username"></span> <button id="logout">Log out</button></p>
+  <details id="settings" hidden>
+    <summary>My account</summary>
+    <p><input type="password" id="old" placeholder="Current password" autocomplete="current-password" aria-label="Current password"></p>
+    <p><input type="password" id="new" placeholder="New password" autocomplete="new-password" aria-label="New password"></p>
+    <button id="change">Change password</button>
+    <button id="remove">Delete my account</button>
+  </details>
   <h1>Patch, your code repair robot</h1>
 
   <svg id="robot" data-mood="idle" viewBox="0 0 160 150" role="img" aria-label="Patch the robot">
@@ -58,9 +70,18 @@
     </g>
   </svg>
 
-  <p class="say" id="say" aria-live="polite">Beep boop! Got a bug in your code? No problem. Upload your project here.</p>
+  <p class="say" id="say" aria-live="polite">Beep boop! Got a bug in your code?</p>
 
-  <section id="start">
+  <form id="account" hidden>
+    <input type="text" id="name" placeholder="Username" autocomplete="username" aria-label="Username" required>
+    <input type="password" id="password" placeholder="Password (8 or more characters)" autocomplete="current-password" aria-label="Password" required>
+    <div class="buttons">
+      <button class="main" value="login">Log in</button>
+      <button value="signup">Create account</button>
+    </div>
+  </form>
+
+  <section id="start" hidden>
     <label id="drop">
       <input type="file" id="file" accept=".zip">
       <strong id="filename">Choose your project .zip, or drop it here</strong><br>
@@ -119,6 +140,7 @@ async function api(url, options = {}) {
   options.headers = { "X-Agent": "1" };
   const response = await fetch(url, options);
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401 && url.startsWith("/api/projects")) signedOut();
   if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Request failed.");
   return data;
 }
@@ -144,7 +166,8 @@ async function work(task) {
   } catch (error) {
     $("detail").replaceChildren();
     talk(`Uh-oh. ${error.message}`, "bug");
-    if (project) show(["again", "download", "restart"]);
+    if (!$("account").hidden) show([]);
+    else if (project) show(["again", "download", "restart"]);
     else $("start").hidden = false;
     if (error.message.startsWith("Which file")) $("advanced").open = true;
   } finally {
@@ -186,6 +209,64 @@ function render(data) {
   show(data.status === "proposal" ? ["approve", "reject"]
        : data.status === "done" ? ["download", "restart"] : ["again", "download", "restart"]);
 }
+
+function signedIn(name) {
+  $("account").hidden = true;
+  $("start").hidden = false;
+  $("who").hidden = false;
+  $("settings").hidden = false;
+  $("username").textContent = `Hi, ${name}`;
+  talk("Beep boop! Got a bug in your code? No problem. Upload your project here.", "idle");
+}
+
+function signedOut() {
+  $("account").hidden = false;
+  $("start").hidden = true;
+  $("who").hidden = true;
+  $("settings").hidden = true;
+  $("detail").replaceChildren();
+  show([]);
+  talk("Beep boop! Got a bug in your code? Log in and I'll have a look.", "idle");
+}
+
+$("account").onsubmit = async event => {
+  event.preventDefault();
+  const body = new FormData();
+  body.append("name", $("name").value);
+  body.append("password", $("password").value);
+  try {
+    const action = event.submitter?.value || "login";
+    signedIn((await api(`/api/${action}`, { method: "POST", body })).name);
+    $("password").value = "";
+  } catch (error) {
+    talk(`Uh-oh. ${error.message}`, "bug");
+  }
+};
+$("logout").onclick = async () => { await api("/api/logout", { method: "POST" }); location.reload(); };
+api("/api/me").then(user => signedIn(user.name)).catch(signedOut);
+
+async function accountAction(url, fields) {
+  const body = new FormData();
+  for (const [name, value] of Object.entries(fields)) body.append(name, value);
+  try {
+    await api(url, { method: "POST", body });
+    return true;
+  } catch (error) {
+    talk(`Uh-oh. ${error.message}`, "bug");
+    return false;
+  }
+}
+$("change").onclick = async () => {
+  if (await accountAction("/api/password", { old: $("old").value, new: $("new").value })) {
+    $("old").value = $("new").value = "";
+    talk("Password changed. Your secret is safe with me.", "happy");
+  }
+};
+$("remove").onclick = async () => {
+  if (!$("old").value) return talk("Type your current password first.", "bug");
+  if (!confirm("Delete your account and all your uploads? This cannot be undone.")) return;
+  if (await accountAction("/api/delete-account", { password: $("old").value })) location.reload();
+};
 
 const check = () => api(`/api/projects/${project}/check`, { method: "POST" });
 

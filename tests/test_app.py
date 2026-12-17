@@ -6,13 +6,31 @@ from fastapi.testclient import TestClient
 
 import agent
 import web
+from store import Store
 
 HEADERS = {"X-Agent": "1"}
 
 
+@pytest.fixture(autouse=True)
+def fresh_data(tmp_path, monkeypatch):
+    """Every test gets its own empty database and upload folder."""
+    monkeypatch.setattr(web, "store", Store(tmp_path / "data"))
+    for state in (web.attempts, web.proposals, web.locks):
+        state.clear()
+
+
+def new_client(name=None):
+    client = TestClient(web.app, base_url="http://127.0.0.1")
+    if name:
+        reply = client.post("/api/signup", headers=HEADERS,
+                            data={"name": name, "password": "secret-password"})
+        assert reply.status_code == 200
+    return client
+
+
 @pytest.fixture
 def client():
-    return TestClient(web.app, base_url="http://127.0.0.1")
+    return new_client("asha")
 
 
 def make_zip(files):
@@ -79,3 +97,96 @@ def test_zip_bomb_is_refused(client, monkeypatch):
 def test_forged_requests_are_refused(client):
     reply = client.post("/api/projects", files={"file": ("p.zip", make_zip({"a.py": ""}))})
     assert reply.status_code == 403
+
+
+def test_entry_file_is_found_automatically(tmp_path):
+    (tmp_path / "start.py").write_text('if __name__ == "__main__":\n    pass\n')
+    (tmp_path / "other.py").write_text("x = 1\n")
+    assert web.find_entry(tmp_path, ["other.py", "start.py"]) == "start.py"
+    assert web.find_entry(tmp_path, ["other.py"]) is None
+    assert web.find_entry(tmp_path, ["main.py", "start.py"]) == "main.py"
+
+
+def test_login_is_required():
+    anonymous = new_client()
+    assert upload(anonymous, {"main.py": ""}).status_code == 401
+    assert anonymous.get("/api/me").status_code == 401
+
+
+def test_users_cannot_reach_each_others_projects(client):
+    key = upload(client, {"main.py": "x = 1\n"}).json()["id"]
+    other = new_client("ravi")
+    assert other.post(f"/api/projects/{key}/check", headers=HEADERS).status_code == 404
+    assert other.get(f"/api/projects/{key}/download").status_code == 404
+    assert client.get(f"/api/projects/{key}/download").status_code == 200
+
+
+def test_passwords_are_not_stored_as_text(client):
+    assert b"secret-password" not in (web.store.folder / "agent.db").read_bytes()
+
+
+def test_repeated_wrong_passwords_are_blocked(client):
+    guess = {"name": "asha", "password": "wrong-password"}
+    codes = [client.post("/api/login", headers=HEADERS, data=guess).status_code for _ in range(6)]
+    assert codes == [401] * 5 + [429]
+
+
+def test_logout_ends_the_login(client):
+    client.post("/api/logout", headers=HEADERS)
+    assert client.get("/api/me").status_code == 401
+
+
+def test_daily_limit_stops_ai_calls(client, monkeypatch):
+    monkeypatch.setattr(web, "DAILY_FIX_LIMIT", 0)
+    monkeypatch.setattr(agent, "ask_ai", lambda prompt: pytest.fail("AI was called"))
+    key = upload(client, {"main.py": "def f()\n    pass\n"}).json()["id"]
+    step = client.post(f"/api/projects/{key}/check", headers=HEADERS).json()
+    assert "limit" in step["message"]
+
+
+def test_change_password_logs_out_other_devices(client):
+    other = new_client()
+    login = {"name": "asha", "password": "secret-password"}
+    assert other.post("/api/login", headers=HEADERS, data=login).status_code == 200
+    change = {"old": "secret-password", "new": "another-password"}
+    assert client.post("/api/password", headers=HEADERS, data=change).status_code == 200
+    assert client.get("/api/me").status_code == 200
+    assert other.get("/api/me").status_code == 401
+
+
+def test_delete_account_removes_everything(client):
+    upload(client, {"main.py": "x = 1\n"})
+    wrong = {"password": "not-the-password"}
+    assert client.post("/api/delete-account", headers=HEADERS, data=wrong).status_code == 403
+    right = {"password": "secret-password"}
+    assert client.post("/api/delete-account", headers=HEADERS, data=right).status_code == 200
+    assert web.store.all_projects() == []
+    assert list((web.store.folder / "projects").iterdir()) == []
+
+
+def test_expired_uploads_are_deleted(client, monkeypatch):
+    upload(client, {"main.py": "x = 1\n"})
+    monkeypatch.setattr(web, "EXPIRY", -1)
+    web.remove_expired()
+    assert list((web.store.folder / "projects").iterdir()) == []
+
+
+def test_security_headers(client):
+    headers = client.get("/").headers
+    assert "script-src 'sha256-" in headers["content-security-policy"]
+    assert headers["x-request-id"]
+
+
+@pytest.mark.parametrize("docker, status", [(True, 200), (False, 503)])
+def test_health(client, monkeypatch, docker, status):
+    monkeypatch.setattr(web, "docker_running", lambda: docker)
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    assert client.get("/health").status_code == status
+
+
+def test_total_daily_limit_protects_your_bill(client, monkeypatch):
+    monkeypatch.setattr(web, "TOTAL_FIX_LIMIT", 0)
+    monkeypatch.setattr(agent, "ask_ai", lambda prompt: pytest.fail("AI was called"))
+    key = upload(client, {"main.py": "def f()\n    pass\n"}).json()["id"]
+    step = client.post(f"/api/projects/{key}/check", headers=HEADERS).json()
+    assert "limit" in step["message"]
