@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Patch, your code repair robot</title>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700&family=Nunito:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#17324d; --paper:#e9f1f7; --bot:#ffc53d; --fix:#dcf5e3; --bug:#ffe0dc; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px 16px 48px; background:var(--paper); color:var(--ink); font:16px/1.55 Nunito, system-ui, sans-serif; }
+  main { max-width:720px; margin:0 auto; }
+  h1, h2, .say { font-family:"Baloo 2", system-ui, sans-serif; }
+  h1 { text-align:center; margin:0; font-size:30px; }
+  [hidden] { display:none !important; }
+
+  #robot { display:block; width:170px; margin:12px auto 0; overflow:visible; }
+  #robot .face { display:none; }
+  #robot[data-mood=idle] .idle, #robot[data-mood=work] .work, #robot[data-mood=bug] .bug, #robot[data-mood=happy] .happy { display:inline; }
+  #robot[data-mood=work] { animation: wiggle .5s ease-in-out infinite alternate; }
+  @keyframes wiggle { from { transform:rotate(-4deg); } to { transform:rotate(4deg); } }
+  @media (prefers-reduced-motion: reduce) { #robot { animation:none !important; } }
+
+  .say { position:relative; margin:20px 0; padding:14px 20px; background:#fff; border:3px solid var(--ink); border-radius:22px; font-size:20px; line-height:1.4; text-align:center; }
+  .say::before { content:""; position:absolute; top:-11px; left:calc(50% - 9px); width:16px; height:16px; background:#fff; border:solid var(--ink); border-width:3px 0 0 3px; transform:rotate(45deg); }
+
+  #drop { display:block; padding:34px 16px; border:3px dashed var(--ink); border-radius:18px; text-align:center; cursor:pointer; background:#fff8; }
+  #drop.over, #drop:hover, #drop:focus-within { background:#fff3cf; }
+  #file { position:absolute; opacity:0; width:1px; height:1px; }
+  .buttons { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; margin-top:16px; }
+  button { font:700 17px "Baloo 2", system-ui, sans-serif; color:var(--ink); background:#fff; border:3px solid var(--ink); border-radius:14px; padding:8px 22px; cursor:pointer; box-shadow:0 4px 0 var(--ink); }
+  button:active { transform:translateY(3px); box-shadow:0 1px 0 var(--ink); }
+  button:focus-visible { outline:3px solid #1f6feb; outline-offset:3px; }
+  button.main { background:var(--bot); }
+  details { margin-top:18px; text-align:center; }
+  input[type=text] { font:inherit; padding:8px; width:100%; max-width:340px; border:2px solid var(--ink); border-radius:10px; }
+  pre { background:#fff; border:2px solid #b8c9d8; border-radius:12px; padding:12px; overflow-x:auto; font-size:13px; }
+  pre span { display:block; min-height:1.55em; }
+  .add { background:var(--fix); }
+  .del { background:var(--bug); }
+  .note { text-align:center; font-size:14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Patch, your code repair robot</h1>
+
+  <svg id="robot" data-mood="idle" viewBox="0 0 160 150" role="img" aria-label="Patch the robot">
+    <g stroke="#17324d" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M80 30V12" fill="none"/><circle cx="80" cy="10" r="7" fill="#ff7a6b"/>
+      <rect x="6" y="62" width="18" height="36" rx="8" fill="#7fb2d9"/><rect x="136" y="62" width="18" height="36" rx="8" fill="#7fb2d9"/>
+      <rect x="20" y="30" width="120" height="100" rx="30" fill="#ffc53d"/>
+      <rect x="34" y="48" width="92" height="64" rx="18" fill="#fff"/>
+      <g class="face idle"><circle cx="60" cy="72" r="6" fill="#17324d"/><circle cx="100" cy="72" r="6" fill="#17324d"/><path d="M62 92q18 12 36 0" fill="none"/></g>
+      <g class="face work"><path d="M50 72h20M90 72h20M66 94h28" fill="none"/></g>
+      <g class="face bug"><circle cx="60" cy="72" r="10" fill="#fff"/><circle cx="100" cy="72" r="10" fill="#fff"/><circle cx="60" cy="73" r="2"/><circle cx="100" cy="73" r="2"/><circle cx="80" cy="96" r="7" fill="#17324d"/></g>
+      <g class="face happy"><path d="M50 76q10-14 20 0M90 76q10-14 20 0" fill="none"/><path d="M58 88q22 26 44 0z" fill="#ff7a6b"/></g>
+    </g>
+  </svg>
+
+  <p class="say" id="say" aria-live="polite">Beep boop! Got a bug in your code? No problem. Upload your project here.</p>
+
+  <section id="start">
+    <label id="drop">
+      <input type="file" id="file" accept=".zip">
+      <strong id="filename">Choose your project .zip, or drop it here</strong><br>
+      <span class="note">Python only, up to 10 MB</span>
+    </label>
+    <div class="buttons" id="runbuttons" hidden>
+      <button class="main" id="runit">Run and check my code</button>
+      <button id="readonly">Check without running</button>
+    </div>
+    <details id="advanced">
+      <summary>Choose which file starts your program</summary>
+      <p><input type="text" id="entry" placeholder="Leave empty and Patch will find it" aria-label="File to run"></p>
+    </details>
+  </section>
+
+  <section id="detail"></section>
+
+  <div class="buttons">
+    <button class="main" id="approve" hidden>Yes, fix it</button>
+    <button id="reject" hidden>No, leave it</button>
+    <button id="again" hidden>Try again</button>
+    <button class="main" id="download" hidden>Download my project</button>
+    <button id="restart" hidden>Check another project</button>
+  </div>
+  <p class="note">Nothing changes without your yes. Parts of your code are sent to AI services to suggest fixes.</p>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let project = null, proposal = null, busy = false, fixes = 0, ran = false;
+
+const jokes = [
+  "Putting on my detective glasses…",
+  "Asking the semicolons if they saw anything. Python says it doesn't use them.",
+  "Reading your code. Nice variable names. Mostly.",
+  "Poking it gently to see if it breaks…",
+  "Bribing the bugs to come out…",
+  "Still here! My circuits are thinking hard."
+];
+
+function talk(text, mood) { $("say").textContent = text; $("robot").dataset.mood = mood; }
+
+function add(tag, text, className) {
+  const element = document.createElement(tag);
+  element.textContent = text;          // textContent: user code is never run as HTML
+  if (className) element.className = className;
+  $("detail").append(element);
+  return element;
+}
+
+function show(buttons) {
+  for (const id of ["approve", "reject", "again", "download", "restart"]) $(id).hidden = !buttons.includes(id);
+}
+
+async function api(url, options = {}) {
+  options.headers = { "X-Agent": "1" };
+  const response = await fetch(url, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Request failed.");
+  return data;
+}
+
+async function work(task) {
+  if (busy) return;
+  busy = true;
+  $("start").hidden = true;
+  $("detail").replaceChildren();
+  show([]);
+  let seconds = 0;
+  talk(jokes[0], "work");
+  const clock = add("p", "Working for 0 seconds", "note");
+  const timer = setInterval(() => {
+    seconds++;
+    clock.textContent = `Working for ${seconds} seconds`;
+    if (seconds % 4 === 0) talk(jokes[(seconds / 4) % jokes.length], "work");
+  }, 1000);
+  try {
+    const data = await task();
+    $("detail").replaceChildren();
+    render(data);
+  } catch (error) {
+    $("detail").replaceChildren();
+    talk(`Uh-oh. ${error.message}`, "bug");
+    if (project) show(["again", "download", "restart"]);
+    else $("start").hidden = false;
+    if (error.message.startsWith("Which file")) $("advanced").open = true;
+  } finally {
+    clearInterval(timer);
+    busy = false;
+  }
+}
+
+function render(data) {
+  proposal = data.proposal_id || null;
+  if (data.seconds !== undefined) ran = true;
+
+  if (data.status === "proposal") {
+    talk("Oh! You have an error in your code. No problem, here is my fix. Shall I apply it?", "bug");
+  } else if (data.status === "done" && ran) {
+    talk(fixes ? "Ta-da! I fixed every error I could find and your program runs. Visit again for your next error!"
+               : "Wow, your program ran without errors. I have nothing to fix. I'm a bit bored now.", "happy");
+  } else if (data.status === "done") {
+    talk(fixes ? "Done! My checks pass now, though I didn't run the program. Visit again for your next error!"
+               : "My checks found nothing. I didn't run it, so crashes could still be hiding.", "happy");
+  } else {
+    talk(`Hmm, this one beat me. ${data.message}`, "bug");
+  }
+
+  if (data.error) add("pre", data.error);
+  if (data.output) { add("h2", "What your program printed"); add("pre", data.output); }
+  if (data.seconds !== undefined) add("p", `Run time: ${data.seconds} seconds`, "note");
+  for (const item of data.diffs || []) {
+    add("h2", `Change in ${item.file}`);
+    const pre = add("pre", "");
+    for (const line of item.diff) {
+      const span = document.createElement("span");
+      span.textContent = line;
+      if (line.startsWith("+") && !line.startsWith("+++")) span.className = "add";
+      if (line.startsWith("-") && !line.startsWith("---")) span.className = "del";
+      pre.append(span);
+    }
+  }
+  show(data.status === "proposal" ? ["approve", "reject"]
+       : data.status === "done" ? ["download", "restart"] : ["again", "download", "restart"]);
+}
+
+const check = () => api(`/api/projects/${project}/check`, { method: "POST" });
+
+function chosen(file) {
+  if (!file) return;
+  $("filename").textContent = file.name;
+  $("runbuttons").hidden = false;
+  talk(`Got ${file.name}! Ready when you are. Shall I run it?`, "happy");
+}
+
+function start(run) {
+  project = null; fixes = 0; ran = false;
+  work(async () => {
+    const body = new FormData();
+    body.append("file", $("file").files[0]);
+    body.append("entry", $("entry").value);
+    body.append("run", run);
+    project = (await api("/api/projects", { method: "POST", body })).id;
+    return check();
+  });
+}
+
+function decide(approve) {
+  work(async () => {
+    const body = new FormData();
+    body.append("proposal_id", proposal);
+    body.append("approve", approve);
+    await api(`/api/projects/${project}/decision`, { method: "POST", body });
+    if (!approve) return { status: "stuck", message: "You said no, so I left your code as it was." };
+    fixes++;
+    return check();
+  });
+}
+
+$("file").onchange = () => chosen($("file").files[0]);
+for (const type of ["dragover", "dragleave", "drop"]) {
+  $("drop").addEventListener(type, event => {
+    event.preventDefault();
+    $("drop").classList.toggle("over", type === "dragover");
+    if (type === "drop" && event.dataTransfer.files.length) {
+      $("file").files = event.dataTransfer.files;
+      chosen($("file").files[0]);
+    }
+  });
+}
+$("runit").onclick = () => start(true);
+$("readonly").onclick = () => start(false);
+$("approve").onclick = () => decide(true);
+$("reject").onclick = () => decide(false);
+$("again").onclick = () => work(check);
+$("download").onclick = () => location.href = `/api/projects/${project}/download`;
+$("restart").onclick = () => location.reload();
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+fastapi~=0.168
+uvicorn~=0.54
+python-multipart>=0.0.32
+pyflakes>=3
+google-genai>=1
+groq>=1
